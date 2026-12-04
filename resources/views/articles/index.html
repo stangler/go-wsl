@@ -1,0 +1,17 @@
+{{template "layouts.app" .}}
+
+{{define "head"}}{{head "記事一覧"}}{{end}}
+
+{{define "content"}}
+    <h1>記事一覧</h1>
+
+    <ul>
+        {{range .Articles}}
+            <li>
+                <a href="{{route "articles.show" "article" .ID}}">{{.Title}}</a>
+            </li>
+        {{else}}
+            <li>記事なし</li>
+        {{end}}
+    </ul>
+{{end}}

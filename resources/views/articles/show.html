@@ -1,0 +1,14 @@
+{{template "layouts.app" .}}
+
+{{define "head"}}{{head .Article.Title}}{{end}}
+
+{{define "content"}}
+    {{template "components.card" (dict "Title" .Article.Title "Content" (render "card_body" .))}}
+
+    <p><a href="{{route "articles.index"}}">一覧へ戻る</a></p>
+{{end}}
+
+{{define "card_body"}}
+    <p>{{.Article.Body}}</p>
+    <p>エスケープ表示: {{printf "%s" .Article.Body}}</p>
+{{end}}
