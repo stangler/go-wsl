@@ -5,6 +5,7 @@ Laravel Go（ベータ版）を WSL 上で動かして学ぶためのリポジ�
 - 対象：Laravel Go（`go.laravel.com` v0.1.1、ベータ。v1.0 までは API や設定に互換性のない変更がありうる）
 - 参考：[Laravel Go ドキュメント](https://laravel.com/go/docs)
 - 姉妹リポジトリ：[rust-wsl](https://github.com/stangler/rust-wsl)（Laravel Rust 版）
+- 進捗サマリ：**4 / 14 モジュール完了**（フェーズ1 進行中）
 
 ---
 
@@ -451,6 +452,238 @@ func Update(r *web.Request) *web.Response {
 func Destroy(r *web.Request) *web.Response {
     return web.Text("articles.destroy")
 }
+```
+
+---
+
+### 4. バリデーションとフォーム — 2026-12-06 ✅ 完了
+
+**やったこと**
+
+- **フレームワークのバリデーション機能（`r.Validate[T]()` + `validation.For` + `rule`）を使った**（自作しない）。Laravel Go には FormRequest 相当の仕組みが組み込まれている。AGENTS.md の指示どおり `.agents/skills/validation-and-input` を読み、`docs-path.sh` で解決したインストール済み `go.laravel.com@v0.1.1/docs/validation.md` を参照した
+- `handlers/articles/articles.go` に `StoreArticle`（`json` タグ付き）を定義し、ポインタレシーバの `Rules()` でルールを宣言。`title` は `rule.Required` + `rule.Max(100)`、`body` は `rule.Required`
+- エラーメッセージは各ルールに `.Message("...")` で日本語を直書きし、項目名は `rule.Field(...).Label("タイトル")` で設定
+- `Store` で `r.Validate[StoreArticle]()` を呼び、エラーを `web.Fail(err)` にそのまま渡す形に変更
+- `Create` を `web.View("articles.create", CreatePage{})` に変更し、`resources/views/articles/create.html` に投稿フォームを作成
+- テンプレートでは `old "title" ""` で入力値を復元、`error "title"` で項目ごとのエラー、`errors` で全体の一覧を表示。`{{csrfField}}` を追加
+- 空送信・title 101文字（ASCII・日本語）・title 100文字ちょうど・正常値の4パターンを curl で確認。同じ4パターンを feature test（`tests/feature/articles_test.go`）として残した
+- `go test ./...`・`go vet ./...`・`gofmt -l .` が通ることを確認
+
+**Laravel PHP / Rust 版との対応**
+
+| 項目 | Laravel PHP | Laravel Rust | Laravel Go |
+| --- | --- | --- | --- |
+| FormRequest 相当 | `StoreArticleRequest` クラス | `#[laravel::input]` 構造体 | `json` タグ付き構造体 + `Rules()` メソッド |
+| ルールの定義 | `rules()` の配列 | `#[validate(...)]` 属性 | `validation.For(f, rule.Field(&f.Title, ...))` |
+| 必須 | `'required'` | `required` | `rule.Required` |
+| 最大文字数 | `'max:100'` | `max_length(100)` | `rule.Max(100)` |
+| 認可 | `authorize()` | `#[validate(anyone)]` | フォーム特有の宣言は不要（ルートのミドルウェア/ポリシー） |
+| 検証の受け取り | `store(StoreArticleRequest $r)` | `Valid(form): Valid<StoreArticle>` | `r.Validate[StoreArticle]()` |
+| 検証NG時 | 302 でフォームへ | 302 でフォームへ（ハンドラは呼ばれない） | `web.Fail(err)` が 302 を返す（`Store` の残りは走らない） |
+| エラー表示（テンプレート） | `@error('title')` | `error("title")` | `error "title"` |
+| 入力値の復元 | `old('title')` | `old("title", "")` | `old "title" ""` |
+| エラー一覧 | `$errors->all()` | `errors` マップ | `errors`（`.Messages` を range） |
+| メッセージの日本語化 | `lang/ja/validation.php` | ルールに `.message(...)` | ルールに `.Message(...)` |
+| CSRF | `@csrf` | `{{ csrf_field() }}` | `{{csrfField}}` |
+
+**つまずいた点・注意点**
+
+- ルールは**ポインタレシーバの `Rules()` メソッド**で宣言する。`validation.For(f, rule.Field(&f.Title, ...))` と書くと、フィールド名のタイポがコンパイルエラーになる
+- `rule.Max` は **`utf8.RuneCountInString` で数える**（実装は `validation/field.go` の `Size()`）。バイト数ではないので、日本語100文字がOK・101文字がNGになることを確認した。上限は含む
+- ルールに型チェックは不要。`string` フィールドは自動で文字列として扱われる
+- **モデル構造体に直接 `r.Validate` しない**。専用の入力構造体を定義し、許可したフィールドだけをモデルへコピーする（マスアサインメント対策）。今回は保存処理がまだ無いので、検証だけしている
+- エラーメッセージも項目名も、既定は英語（「The title field is required.」）。日本語にするにはルールごとに `.Message(...)` を付ける。言語ファイルによる一括翻訳の仕組みはドキュメントに見当たらなかった
+- `.Label("タイトル")` を付けないと `:attribute` が英語のまま（`title` → "title"）になる。メッセージに `:attribute` を含めない書き方にしたので実害は無いが、付けている
+- テンプレートの `error` は「その項目の最初のエラー」を文字列で返し、無ければ空。`with error "title"` で存在チェックできる
+- `errors` は**フォームの構造体が宣言した順**に並ぶので、一覧がフォームの並びと一致する
+- 検証NGのときは 302、成功時は 200（`web.Text`）を返す。テストで `AssertRedirectBackWithoutErrors` を使うと成功時は 200 なので失敗する。成功時は `AssertOK()` で確認する
+
+#### 手を動かす課題：投稿フォームに r.Validate でバリデーションを入れ、エラー時に入力値を残す
+
+**1. ハンドラに入力構造体とルールを定義（`handlers/articles/articles.go`）**
+
+```go
+package articles
+
+import (
+	"html/template"
+	"net/http"
+	"strconv"
+
+	"go.laravel.com/validation"
+	"go.laravel.com/validation/rule"
+	"go.laravel.com/web"
+)
+
+type StoreArticle struct {
+	Title string `json:"title"`
+	Body  string `json:"body"`
+}
+
+func (f *StoreArticle) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Title,
+			rule.Required.Message("タイトルは必須です"),
+			rule.Max(100).Message("タイトルは100文字以内で入力してください"),
+		).Label("タイトル"),
+		rule.Field(&f.Body,
+			rule.Required.Message("本文は必須です"),
+		).Label("本文"),
+	)
+}
+```
+
+**2. Create / Store を変更（同じファイル）**
+
+```go
+type CreatePage struct{}
+
+func Create(r *web.Request) *web.Response {
+	return web.View("articles.create", CreatePage{})
+}
+
+func Store(r *web.Request) *web.Response {
+	if _, err := r.Validate[StoreArticle](); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.Text("articles.store")
+}
+```
+
+**3. 投稿フォーム（`resources/views/articles/create.html`）**
+
+```html
+{{template "layouts.app" .}}
+
+{{define "head"}}{{head "記事作成"}}{{end}}
+
+{{define "content"}}
+    <h1>記事作成</h1>
+
+    {{with errors}}
+        <div class="alert-error">
+            <p>入力内容に {{len .}} 件のエラーがあります。</p>
+            <ul>
+                {{range .}}{{range .Messages}}<li>{{.}}</li>{{end}}{{end}}
+            </ul>
+        </div>
+    {{end}}
+
+    <form method="POST" action="{{route "articles.store"}}">
+        {{csrfField}}
+
+        <div class="field">
+            <label for="title">タイトル</label>
+            <input type="text" id="title" name="title" value="{{old "title" ""}}" class="{{if error "title"}}is-invalid{{end}}">
+            {{with error "title"}}<p class="error-message">{{.}}</p>{{end}}
+        </div>
+
+        <div class="field">
+            <label for="body">本文</label>
+            <textarea id="body" name="body" rows="6" class="{{if error "body"}}is-invalid{{end}}">{{old "body" ""}}</textarea>
+            {{with error "body"}}<p class="error-message">{{.}}</p>{{end}}
+        </div>
+
+        <button type="submit">保存する</button>
+    </form>
+
+    <p><a href="{{route "articles.index"}}">一覧へ戻る</a></p>
+{{end}}
+```
+
+**4. レイアウトにエラー表示用のスタイルを追記（`resources/views/layouts/app.html` の `<style>` 内）**
+
+```css
+.field { margin-bottom: 16px; }
+.field label { display: block; font-weight: bold; margin-bottom: 4px; }
+.field input[type="text"], .field textarea { width: 100%; box-sizing: border-box; padding: 8px; border: 1px solid #ccc; border-radius: 4px; font: inherit; }
+.is-invalid { border-color: #d32f2f; }
+.error-message { color: #d32f2f; font-size: 0.9rem; margin: 4px 0 0; }
+.alert-error { border: 1px solid #d32f2f; background: #fdecea; color: #d32f2f; border-radius: 8px; padding: 12px 16px; margin-bottom: 16px; }
+.alert-error ul { margin: 8px 0 0; padding-left: 20px; }
+```
+
+**5. 動作確認**
+
+```bash
+go run . serve --port 8129
+```
+
+- `http://127.0.0.1:8129/articles/create` → フォームが表示される
+- 空のまま送信 → 「タイトルは必須です」「本文は必須です」（2件）
+- タイトルに101文字（日本語）を入れて送信 → 「タイトルは100文字以内で入力してください」。入力した101文字と本文がフォームに残る
+- タイトル100文字ちょうど（日本語）→ 「articles.store」
+- 正常な値 → 「articles.store」
+
+**6. feature test（`tests/feature/articles_test.go`）**
+
+```go
+package feature_test
+
+import (
+	"net/url"
+	"strings"
+	"testing"
+
+	"app/tests"
+)
+
+func TestTheCreatePageRendersTheForm(t *testing.T) {
+	client := tests.New(t)
+
+	client.Get("/articles/create").AssertOK().AssertSee("記事作成")
+}
+
+func TestTheTitleAndBodyAreRequired(t *testing.T) {
+	client := tests.New(t)
+
+	client.From("/articles/create").
+		Post("/articles", url.Values{"title": {""}, "body": {""}}).
+		AssertRedirectBackWithErrors("title", "body").
+		AssertInvalidMessage("title", "タイトルは必須です").
+		AssertInvalidMessage("body", "本文は必須です")
+}
+
+func TestTheTitleMayNotExceed100Characters(t *testing.T) {
+	client := tests.New(t)
+	title := strings.Repeat("a", 101)
+
+	client.From("/articles/create").
+		Post("/articles", url.Values{"title": {title}, "body": {"本文です"}}).
+		AssertRedirectBackWithErrors("title").
+		AssertInvalidMessage("title", "タイトルは100文字以内で入力してください").
+		AssertSessionHasInput("title", title)
+}
+
+func TestTheTitleCountsMultibyteCharactersOneByOne(t *testing.T) {
+	client := tests.New(t)
+	hundred := strings.Repeat("あ", 100)
+	hundredAndOne := strings.Repeat("あ", 101)
+
+	client.From("/articles/create").
+		Post("/articles", url.Values{"title": {hundred}, "body": {"本文です"}}).
+		AssertOK().
+		AssertSee("articles.store")
+
+	client.From("/articles/create").
+		Post("/articles", url.Values{"title": {hundredAndOne}, "body": {"本文です"}}).
+		AssertRedirectBackWithErrors("title").
+		AssertSessionHasInput("title", hundredAndOne)
+}
+
+func TestAValidArticleIsAccepted(t *testing.T) {
+	client := tests.New(t)
+
+	client.From("/articles/create").
+		Post("/articles", url.Values{"title": {"Goのバリデーション"}, "body": {"r.Validate で検証する"}}).
+		AssertOK().
+		AssertSee("articles.store")
+}
+```
+
+```bash
+go test ./tests/feature -run "TheCreatePage|TheTitle|AValid" -v
 ```
 
 ---

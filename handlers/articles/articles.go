@@ -5,8 +5,27 @@ import (
 	"net/http"
 	"strconv"
 
+	"go.laravel.com/validation"
+	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 )
+
+type StoreArticle struct {
+	Title string `json:"title"`
+	Body  string `json:"body"`
+}
+
+func (f *StoreArticle) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Title,
+			rule.Required.Message("タイトルは必須です"),
+			rule.Max(100).Message("タイトルは100文字以内で入力してください"),
+		).Label("タイトル"),
+		rule.Field(&f.Body,
+			rule.Required.Message("本文は必須です"),
+		).Label("本文"),
+	)
+}
 
 type Article struct {
 	ID    int
@@ -22,6 +41,8 @@ type ShowPage struct {
 	Article Article
 }
 
+type CreatePage struct{}
+
 func articleList() []Article {
 	return []Article{
 		{ID: 1, Title: "テンプレートの基本", Body: template.HTML("レイアウトは <strong>template</strong> と block を使う")},
@@ -35,10 +56,14 @@ func Index(r *web.Request) *web.Response {
 }
 
 func Create(r *web.Request) *web.Response {
-	return web.Text("articles.create")
+	return web.View("articles.create", CreatePage{})
 }
 
 func Store(r *web.Request) *web.Response {
+	if _, err := r.Validate[StoreArticle](); err != nil {
+		return web.Fail(err)
+	}
+
 	return web.Text("articles.store")
 }
 

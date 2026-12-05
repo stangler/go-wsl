@@ -1,0 +1,36 @@
+{{template "layouts.app" .}}
+
+{{define "head"}}{{head "記事作成"}}{{end}}
+
+{{define "content"}}
+    <h1>記事作成</h1>
+
+    {{with errors}}
+        <div class="alert-error">
+            <p>入力内容に {{len .}} 件のエラーがあります。</p>
+            <ul>
+                {{range .}}{{range .Messages}}<li>{{.}}</li>{{end}}{{end}}
+            </ul>
+        </div>
+    {{end}}
+
+    <form method="POST" action="{{route "articles.store"}}">
+        {{csrfField}}
+
+        <div class="field">
+            <label for="title">タイトル</label>
+            <input type="text" id="title" name="title" value="{{old "title" ""}}" class="{{if error "title"}}is-invalid{{end}}">
+            {{with error "title"}}<p class="error-message">{{.}}</p>{{end}}
+        </div>
+
+        <div class="field">
+            <label for="body">本文</label>
+            <textarea id="body" name="body" rows="6" class="{{if error "body"}}is-invalid{{end}}">{{old "body" ""}}</textarea>
+            {{with error "body"}}<p class="error-message">{{.}}</p>{{end}}
+        </div>
+
+        <button type="submit">保存する</button>
+    </form>
+
+    <p><a href="{{route "articles.index"}}">一覧へ戻る</a></p>
+{{end}}
