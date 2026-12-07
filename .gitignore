@@ -7,3 +7,10 @@
 .env
 /storage/framework/air
 /storage/framework/air-queue
+
+# SQLite WAL/SHM files
+*.sqlite-shm
+*.sqlite-wal
+
+# nohup output
+nohup.out

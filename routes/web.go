@@ -24,6 +24,8 @@ func Web(route *routing.Router, cfg *config.Config) {
 		Destroy: articles.Destroy,
 	})
 
+	route.Get("/articles/all", articles.All)
+
 	route.Fallback(func(*web.Request) *web.Response {
 		return web.Abort(http.StatusNotFound)
 	})

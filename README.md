@@ -5,7 +5,7 @@ Laravel Go（ベータ版）を WSL 上で動かして学ぶためのリポジ�
 - 対象：Laravel Go（`go.laravel.com` v0.1.1、ベータ。v1.0 までは API や設定に互換性のない変更がありうる）
 - 参考：[Laravel Go ドキュメント](https://laravel.com/go/docs)
 - 姉妹リポジトリ：[rust-wsl](https://github.com/stangler/rust-wsl)（Laravel Rust 版）
-- 進捗サマリ：**4 / 14 モジュール完了**（フェーズ1 進行中）
+- 進捗サマリ：**5 / 14 モジュール完了**（フェーズ1 進行中）
 
 ---
 
@@ -684,6 +684,790 @@ func TestAValidArticleIsAccepted(t *testing.T) {
 
 ```bash
 go test ./tests/feature -run "TheCreatePage|TheTitle|AValid" -v
+```
+
+### 5. Eloquent基礎 — 2026-12-07 ✅ 完了
+
+**やったこと**
+
+- Article モデルで CRUD と「公開済みだけ」のスコープを書いた。Laravel Go では Eloquent のモデルに `$fillable` を書く形ではなく、クエリビルダ `db.Table("articles")` と素の構造体 `models.Article` で実装した
+- マイグレーション `0001_01_01_000003_create_articles_table.go` で `articles` テーブルを作成（`title`、`body`、`published_at` は null 許可、`published_at` に index、`Timestamps()`）。`migrations.go` の `All` に登録した
+- `models/article.go` に `Article` 構造体と、公開済みスコープ `Published(now time.Time) *db.Query` を定義。`published_at` が null でなく、`published_at <= now` のものだけに絞る。現在時刻を引数で受け取るので、テストで時刻を固定できる
+- マスアサインメント対策は、入力用の構造体 `StoreArticle` / `UpdateArticle` に `title` / `body` / `published_at` だけを定義し、`articleValues` / `articleUpdateValues` が保存する値を明示的に組み立てる形にした。リクエストにある他の項目（`id`、`created_at`、任意の列）は保存されない
+- 更新では `published_at` に `validation.Sometimes[*time.Time]` を使い、送られなかった場合は元の値を保持する
+- ハンドラ `Index`（公開済みだけ、`published_at` の新しい順）、`All`（全件、管理用）、`Create`、`Store`、`Show`、`Edit`、`Update`、`Destroy` を実装。`routes/web.go` に `/articles/all` を追加
+- ページは Inertia + React（`resources/js/pages/Articles/` の `Index` / `All` / `Show` / `Create` / `Edit`）。`Index.tsx` に `map`（タイトルの配列化）と `filter`（本文が30文字以上の記事を抽出）の例を入れ、`All.tsx` に公開状態のバッジ（公開済み／公開予定／未公開）を表示した
+- `go test ./...` は全16件（`articles_test.go` が13件、`articles_timestamps_test.go` が1件、API・ウェルカムが各1件）。モジュール5で追加したのは9件（作成2、更新3、削除1、公開スコープ1、マスアサインメント1、画面経由の作成・表示1）で、モジュール4の5件は Inertia 対応に修正した
+- `gofmt -l .`（差分なし）、`go vet ./...`、`go test ./...`、`vp check`、`vp build` が通ることを確認。`/articles` と `/articles/all` が 200 を返すことも確認した。さらにブラウザで、記事の作成→表示、一覧・全件への表示、編集（公開日時が欄に入る）→更新、バッジが「公開済み」のまま残ることを確認した
+
+**Laravel PHP / Rust 版との対応**
+
+| 項目 | Laravel PHP | Laravel Rust | Laravel Go |
+| --- | --- | --- | --- |
+| モデル定義 | `class Article extends Model` | `#[model] struct Article { ... }` | 素の構造体 `models.Article`（`json` タグ） |
+| マスアサインメント保護 | `$fillable` | `#[laravel::input(fills = Article)]` | 入力構造体 + `articleValues` で保存する値を明示 |
+| 公開スコープ | `scopePublished($query)` | `pub fn published(now) -> Builder<Article>` | `func Published(now time.Time) *db.Query` |
+| クエリ | `Article::published()->get()` | `Article::published(now).get().await?` | `models.Published(now).OrderByDesc(...).GetInto(r, &articles)` |
+| 作成 | `Article::create([...])` | `create!(Article { ..form }).await?` | `db.Table("articles").InsertGetID(r, articleValues(&form))` |
+| 更新 | `$article->update([...])` | `update!(article { ..form }).await?` | `db.Table("articles").Where("id", "=", id).Update(r, values)` |
+| 削除 | `$article->delete()` | `article.delete().await?` | `db.Table("articles").Where("id", "=", id).Delete(r)` |
+| 更新で未送信の項目 | キーが無ければ保持 | `Sometimes<T>` | `validation.Sometimes[T]` |
+| マイグレーション | `Schema::create(...)` | `tx.schema().create(...)` | `schema.Create(ctx, "articles", func(table *schema.Blueprint) { ... })` |
+
+**Rails / Django / Next.js との対応**
+
+| 項目 | Rails | Django | Next.js (Prisma + zod) | Laravel Go |
+| --- | --- | --- | --- | --- |
+| マスアサインメント保護 | ストロングパラメータ `permit` | `ModelForm` の `Meta.fields` | zod スキーマで取り出す（スキーマに無いキーは捨てられる） | 入力構造体 + `articleValues` |
+| 公開スコープ | `scope :published, ->(now) { ... }` | カスタム `QuerySet` の `published()` | Prisma クライアント拡張の `published()` | `models.Published(now)` |
+| 保護が無い書き方 | `Article.new(params)`（例外になる） | `Article.objects.create(**kwargs)` | `prisma.article.create({ data: リクエスト全体 })` | `db.Values` にリクエストの値をそのまま渡す |
+
+**つまずいた点・注意点**
+
+- `Published` はモデルのメソッドではなく、`*db.Query` を返す関数。`models.Published(now)` と呼び、続けて `OrderByDesc("published_at")` や `GetInto(r, &articles)` をつなぐ。Rust 版のようにモデルの型に紐づいたスコープではない
+- マスアサインメントの保護はフレームワークの仕組みではなく、**入力構造体の定義と、保存する値を自分で組み立てること**で成り立つ。`db.Values` は単なるマップなので、リクエストの値をそのまま渡す書き方には保護が無い
+- 更新の `published_at` は3通りになる。送られない（`Present` が false）なら元の値を保持、日時が送られれば更新、空で送られると `NULL` に戻る（`articleUpdateValues`）
+- モジュール4のハンドラは `web.Text` を返していたが、`inertia.Render` に変えたので、モジュール4のテストも直した。成功時は `AssertOK` / `AssertSee("articles.store")` ではなく、`AssertRedirectToRoute("articles.show", "article", 1)` で確認する
+- マスアサインメントのテストで `created_at` の混入を確認するときは、`time.Date(...)` の値で `AssertDatabaseMissing` する。DB の列は日時なので、`"2020-01-01T00:00:00Z"` のような文字列で比べると形式が合わず、保存されていても通ってしまう
+- `articleValues`（作成）と `articleUpdateValues`（更新）は、`created_at` / `updated_at` も設定する（作成は両方、更新は `updated_at`）。最初は設定しておらず、画面から作った記事は両方が `NULL` になり、`Show` が 404 を返した。テストはデータを作るときに日時を自分で入れていたため見つからず、ブラウザで確認して分かった。画面経由の作成・表示は `TestAnArticleCreatedFromTheFormCanBeShown` で確認する
+- ブラウザの `datetime-local` は `2026-12-06T09:22` のようにタイムゾーンの無い値を送るため、そのままだとサーバーが「The published at field must be a valid date.」を返す。`Create.tsx` / `Edit.tsx` は、`useForm` の `transform` で送る前に `toISOString()`（UTC、末尾 `Z`）へ変換し、日時が空のときは項目ごと送らない（更新では元の値を保持する）。編集欄に表示する値は、`toInputValue` でブラウザのローカル時刻に変換する
+- `All`（管理用）は `created_at` の降順、`Index`（公開済み）は `published_at` の降順で並べている
+- 開発サーバー（`laravel dev`、`air`）は、確認後に必ず停止する。`database/database.sqlite` は追跡対象のため、動作確認で `migrate:fresh` などを実行すると変更として出る。コミットせず `git restore database/database.sqlite` で戻す。`*.sqlite-shm`、`*.sqlite-wal`、`nohup.out` は `.gitignore` に追加した
+
+#### 手を動かす課題：Article モデルとマイグレーション、CRUD、公開スコープ、マスアサインメントを実装する
+
+**1. マイグレーション（`database/migrations/0001_01_01_000003_create_articles_table.go`）**
+
+```go
+package migrations
+
+import (
+	"context"
+
+	"go.laravel.com/schema"
+)
+
+func createArticlesTable(ctx context.Context) error {
+	return schema.Create(ctx, "articles", func(table *schema.Blueprint) {
+		table.ID()
+		table.String("title")
+		table.Text("body")
+		table.Timestamp("published_at").Nullable().Index()
+		table.Timestamps()
+	})
+}
+```
+
+`database/migrations/migrations.go` の `All` に追加する。
+
+```go
+	{Name: "0001_01_01_000003_create_articles_table", Run: createArticlesTable},
+```
+
+**2. モデルと公開スコープ（`models/article.go`）**
+
+```go
+package models
+
+import (
+	"time"
+
+	"go.laravel.com/db"
+)
+
+// Article は記事モデルです。
+type Article struct {
+	ID          int        `json:"id"`
+	Title       string     `json:"title"`
+	Body        string     `json:"body"`
+	PublishedAt *time.Time `json:"published_at"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+}
+
+// Published は公開済みスコープです。published_at が null でなく、
+// 現在時刻以前の記事だけを絞り込みます。
+// 現在時刻を引数で受け取ることで、テストで時刻を固定できます。
+func Published(now time.Time) *db.Query {
+	return db.Table("articles").
+		WhereNotNull("published_at").
+		Where("published_at", "<=", now)
+}
+```
+
+**3. ハンドラと入力構造体（`handlers/articles/articles.go`）**
+
+```go
+package articles
+
+import (
+	"net/http"
+	"strconv"
+	"time"
+
+	"go.laravel.com/db"
+	"go.laravel.com/inertia"
+	"go.laravel.com/validation"
+	"go.laravel.com/validation/rule"
+	"go.laravel.com/web"
+
+	"app/models"
+)
+
+// StoreArticle は記事作成の入力構造体です。
+// title / body / published_at だけを定義し、それ以外の項目は
+// DB 用の構造体に渡さないことでマスアサインメント対策とします。
+// これは以下と対応します:
+// - Laravel PHP の $fillable
+// - Rails のストロングパラメータ (permit)
+// - Django の Meta.fields
+// - Next.js の zod スキーマ（スキーマに無いキーは捨てられる）
+// - Rust の #[laravel::input(fills = Article)]
+type StoreArticle struct {
+	Title       string     `json:"title"`
+	Body        string     `json:"body"`
+	PublishedAt *time.Time `json:"published_at"`
+}
+
+func (f *StoreArticle) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Title,
+			rule.Required.Message("タイトルは必須です"),
+			rule.Max(100).Message("タイトルは100文字以内で入力してください"),
+		).Label("タイトル"),
+		rule.Field(&f.Body,
+			rule.Required.Message("本文は必須です"),
+		).Label("本文"),
+	)
+}
+
+// UpdateArticle は記事更新の入力構造体です。
+// published_at が送られなかった場合は元の値を保持するため、
+// validation.Sometimes を使用します。
+type UpdateArticle struct {
+	Title       string                           `json:"title"`
+	Body        string                           `json:"body"`
+	PublishedAt validation.Sometimes[*time.Time] `json:"published_at"`
+}
+
+func (f *UpdateArticle) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Title,
+			rule.Required.Message("タイトルは必須です"),
+			rule.Max(100).Message("タイトルは100文字以内で入力してください"),
+		).Label("タイトル"),
+		rule.Field(&f.Body,
+			rule.Required.Message("本文は必須です"),
+		).Label("本文"),
+	)
+}
+
+func articleValues(form *StoreArticle) db.Values {
+	now := time.Now().UTC()
+	return db.Values{
+		"title":        form.Title,
+		"body":         form.Body,
+		"published_at": form.PublishedAt,
+		"created_at":   now,
+		"updated_at":   now,
+	}
+}
+
+func articleUpdateValues(form *UpdateArticle) db.Values {
+	values := db.Values{
+		"title":      form.Title,
+		"body":       form.Body,
+		"updated_at": time.Now().UTC(),
+	}
+	if form.PublishedAt.Present && form.PublishedAt.Value != nil {
+		values["published_at"] = *form.PublishedAt.Value
+	} else if form.PublishedAt.Present {
+		values["published_at"] = nil
+	}
+	return values
+}
+
+func Index(r *web.Request) *web.Response {
+	var articles []models.Article
+	if err := models.Published(time.Now().UTC()).OrderByDesc("published_at").GetInto(r, &articles); err != nil {
+		return web.Fail(err)
+	}
+
+	return inertia.Render("Articles/Index", inertia.Props{
+		"articles": articles,
+	})
+}
+
+func All(r *web.Request) *web.Response {
+	var articles []models.Article
+	if err := db.Table("articles").OrderByDesc("created_at").GetInto(r, &articles); err != nil {
+		return web.Fail(err)
+	}
+
+	return inertia.Render("Articles/All", inertia.Props{
+		"articles": articles,
+	})
+}
+
+func Create(r *web.Request) *web.Response {
+	return inertia.Render("Articles/Create", inertia.Props{})
+}
+
+func Store(r *web.Request) *web.Response {
+	form, err := r.Validate[StoreArticle]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	id, err := db.Table("articles").InsertGetID(r, articleValues(&form))
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.RedirectRoute("articles.show", "article", id)
+}
+
+func Show(r *web.Request) *web.Response {
+	id, err := strconv.Atoi(r.PathValue("article"))
+	if err != nil {
+		return web.Abort(http.StatusNotFound)
+	}
+
+	var article models.Article
+	if err := db.Table("articles").Where("id", "=", id).FirstInto(r, &article); err != nil {
+		return web.Abort(http.StatusNotFound)
+	}
+
+	return inertia.Render("Articles/Show", inertia.Props{
+		"article": article,
+	})
+}
+
+func Edit(r *web.Request) *web.Response {
+	id, err := strconv.Atoi(r.PathValue("article"))
+	if err != nil {
+		return web.Abort(http.StatusNotFound)
+	}
+
+	var article models.Article
+	if err := db.Table("articles").Where("id", "=", id).FirstInto(r, &article); err != nil {
+		return web.Abort(http.StatusNotFound)
+	}
+
+	return inertia.Render("Articles/Edit", inertia.Props{
+		"article": article,
+	})
+}
+
+func Update(r *web.Request) *web.Response {
+	id, err := strconv.Atoi(r.PathValue("article"))
+	if err != nil {
+		return web.Abort(http.StatusNotFound)
+	}
+
+	form, err := r.Validate[UpdateArticle]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if _, err := db.Table("articles").Where("id", "=", id).Update(r, articleUpdateValues(&form)); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.RedirectRoute("articles.show", "article", id)
+}
+
+func Destroy(r *web.Request) *web.Response {
+	id, err := strconv.Atoi(r.PathValue("article"))
+	if err != nil {
+		return web.Abort(http.StatusNotFound)
+	}
+
+	if _, err := db.Table("articles").Where("id", "=", id).Delete(r); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.RedirectRoute("articles.index")
+}
+```
+
+**4. ルート（`routes/web.go`）に `/articles/all` を追加**
+
+```go
+	route.Get("/articles/all", articles.All)
+```
+
+**5. ページ（`resources/js/pages/Articles/`）** — `Show.tsx` は記事の表示のみ。一覧の `Index.tsx`、管理用の `All.tsx`、作成の `Create.tsx`、編集の `Edit.tsx` は次のとおり。
+
+`Index.tsx`（`map` / `filter` の例）
+
+```tsx
+import { Link } from '@inertiajs/react';
+
+interface Article {
+    id: number;
+    title: string;
+    body: string;
+    published_at: string | null;
+    created_at: string;
+    updated_at: string;
+}
+
+interface Props {
+    articles: Article[];
+}
+
+export default function Index({ articles }: Props) {
+    // map / filter の例: タイトル一覧の配列化と、本文が30文字以上の記事の抽出
+    const titles = articles.map((a) => a.title);
+    const longBodyArticles = articles.filter((a) => a.body.length >= 30);
+
+    return (
+        <div>
+            <h1>記事一覧</h1>
+            <ul>
+                {articles.map((article) => (
+                    <li key={article.id}>
+                        <Link href={`/articles/${article.id}`}>{article.title}</Link>
+                    </li>
+                ))}
+            </ul>
+            {articles.length === 0 && <p>記事なし</p>}
+
+            <h2>タイトル一覧（map の例）</h2>
+            <ul>
+                {titles.map((title, i) => (
+                    <li key={i}>{title}</li>
+                ))}
+            </ul>
+
+            <h2>本文が30文字以上の記事（filter の例）</h2>
+            <ul>
+                {longBodyArticles.map((article) => (
+                    <li key={article.id}>{article.title}</li>
+                ))}
+            </ul>
+
+            <p>
+                <Link href="/articles/create">新規作成</Link>
+            </p>
+            <p>
+                <Link href="/articles/all">全件表示（管理用）</Link>
+            </p>
+        </div>
+    );
+}
+```
+
+`All.tsx`（公開状態のバッジ）
+
+```tsx
+import { Link } from '@inertiajs/react';
+
+interface Article {
+    id: number;
+    title: string;
+    body: string;
+    published_at: string | null;
+    created_at: string;
+    updated_at: string;
+}
+
+interface Props {
+    articles: Article[];
+}
+
+function statusBadge(publishedAt: string | null): string {
+    if (!publishedAt) return '未公開';
+    const now = new Date();
+    const pub = new Date(publishedAt);
+    if (pub <= now) return '公開済み';
+    return '公開予定';
+}
+
+export default function All({ articles }: Props) {
+    return (
+        <div>
+            <h1>記事一覧（全件・管理用）</h1>
+            <table>
+                <thead>
+                    <tr>
+                        <th>ID</th>
+                        <th>タイトル</th>
+                        <th>状態</th>
+                        <th>公開日時</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {articles.map((article) => (
+                        <tr key={article.id}>
+                            <td>{article.id}</td>
+                            <td>{article.title}</td>
+                            <td>{statusBadge(article.published_at)}</td>
+                            <td>{article.published_at ?? '-'}</td>
+                            <td>
+                                <Link href={`/articles/${article.id}`}>表示</Link>{' '}
+                                <Link href={`/articles/${article.id}/edit`}>編集</Link>
+                            </td>
+                        </tr>
+                    ))}
+                </tbody>
+            </table>
+            {articles.length === 0 && <p>記事なし</p>}
+            <p>
+                <Link href="/articles">公開済み一覧へ</Link>
+            </p>
+        </div>
+    );
+}
+```
+
+`Create.tsx`（日時を UTC の ISO 形式へ変換して送る）
+
+```tsx
+import { useForm, Link } from '@inertiajs/react';
+
+export default function Create() {
+    const { data, setData, post, processing, errors, transform } = useForm({
+        title: '',
+        body: '',
+        published_at: '',
+    });
+
+    // datetime-local の値（例: 2026-12-06T09:22）はタイムゾーンが無いため、
+    // 送る前に UTC の ISO 形式（...Z）へ変換する。空のときは項目ごと送らない。
+    transform((formData) => {
+        const { published_at, ...rest } = formData;
+        return published_at ? { ...rest, published_at: new Date(published_at).toISOString() } : rest;
+    });
+
+    const submit = (e: React.FormEvent) => {
+        e.preventDefault();
+        post('/articles');
+    };
+
+    return (
+        <div>
+            <h1>記事作成</h1>
+            <form onSubmit={submit}>
+                <div>
+                    <label htmlFor="title">タイトル</label>
+                    <input
+                        id="title"
+                        type="text"
+                        value={data.title}
+                        onChange={(e) => setData('title', e.target.value)}
+                    />
+                    {errors.title && <p>{errors.title}</p>}
+                </div>
+                <div>
+                    <label htmlFor="body">本文</label>
+                    <textarea id="body" rows={6} value={data.body} onChange={(e) => setData('body', e.target.value)} />
+                    {errors.body && <p>{errors.body}</p>}
+                </div>
+                <div>
+                    <label htmlFor="published_at">公開日時</label>
+                    <input
+                        id="published_at"
+                        type="datetime-local"
+                        value={data.published_at}
+                        onChange={(e) => setData('published_at', e.target.value)}
+                    />
+                    {errors.published_at && <p>{errors.published_at}</p>}
+                </div>
+                <button type="submit" disabled={processing}>
+                    保存する
+                </button>
+            </form>
+            <p>
+                <Link href="/articles">一覧へ戻る</Link>
+            </p>
+        </div>
+    );
+}
+```
+
+`Edit.tsx`（日時を欄に表示できる形式へ変換、空のときは送らない）
+
+```tsx
+import { useForm, Link } from '@inertiajs/react';
+import { useEffect } from 'react';
+
+interface Article {
+    id: number;
+    title: string;
+    body: string;
+    published_at: string | null;
+    created_at: string;
+    updated_at: string;
+}
+
+interface Props {
+    article: Article;
+}
+
+// サーバーの日時（例: 2026-12-07T00:00:00Z）を、datetime-local の入力欄で
+// 表示できる形式（例: 2026-12-07T09:00、ブラウザのローカル時刻）に変換する。
+function toInputValue(iso: string | null): string {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+export default function Edit({ article }: Props) {
+    const { data, setData, put, processing, errors, transform } = useForm({
+        title: article.title,
+        body: article.body,
+        published_at: toInputValue(article.published_at),
+    });
+
+    useEffect(() => {
+        setData({
+            title: article.title,
+            body: article.body,
+            published_at: toInputValue(article.published_at),
+        });
+    }, [article]);
+
+    // 送る前に UTC の ISO 形式（...Z）へ変換する。空のときは項目ごと送らない（元の値を保持）。
+    transform((formData) => {
+        const { published_at, ...rest } = formData;
+        return published_at ? { ...rest, published_at: new Date(published_at).toISOString() } : rest;
+    });
+
+    const submit = (e: React.FormEvent) => {
+        e.preventDefault();
+        put(`/articles/${article.id}`);
+    };
+
+    return (
+        <div>
+            <h1>記事編集</h1>
+            <form onSubmit={submit}>
+                <div>
+                    <label htmlFor="title">タイトル</label>
+                    <input
+                        id="title"
+                        type="text"
+                        value={data.title}
+                        onChange={(e) => setData('title', e.target.value)}
+                    />
+                    {errors.title && <p>{errors.title}</p>}
+                </div>
+                <div>
+                    <label htmlFor="body">本文</label>
+                    <textarea id="body" rows={6} value={data.body} onChange={(e) => setData('body', e.target.value)} />
+                    {errors.body && <p>{errors.body}</p>}
+                </div>
+                <div>
+                    <label htmlFor="published_at">公開日時</label>
+                    <input
+                        id="published_at"
+                        type="datetime-local"
+                        value={data.published_at}
+                        onChange={(e) => setData('published_at', e.target.value)}
+                    />
+                    {errors.published_at && <p>{errors.published_at}</p>}
+                </div>
+                <button type="submit" disabled={processing}>
+                    更新する
+                </button>
+            </form>
+            <p>
+                <Link href={`/articles/${article.id}`}>表示へ戻る</Link>
+            </p>
+            <p>
+                <Link href="/articles">一覧へ戻る</Link>
+            </p>
+        </div>
+    );
+}
+```
+
+**6. テスト（`tests/feature/articles_test.go`）— 主要な3グループ**
+
+```go
+func TestPublishedScope(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+
+	// 過去: 含まれる
+	_, err := db.Table("articles").InsertGetID(ctx, db.Values{
+		"title":        "Past Article",
+		"body":         "Body",
+		"published_at": now.Add(-time.Hour),
+		"created_at":   time.Now().UTC(),
+		"updated_at":   time.Now().UTC(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// now ちょうど: 含まれる
+	_, err = db.Table("articles").InsertGetID(ctx, db.Values{
+		"title":        "Now Article",
+		"body":         "Body",
+		"published_at": now,
+		"created_at":   time.Now().UTC(),
+		"updated_at":   time.Now().UTC(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1秒後: 含まれない
+	_, err = db.Table("articles").InsertGetID(ctx, db.Values{
+		"title":        "Future Article",
+		"body":         "Body",
+		"published_at": now.Add(time.Second),
+		"created_at":   time.Now().UTC(),
+		"updated_at":   time.Now().UTC(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// null: 含まれない
+	_, err = db.Table("articles").InsertGetID(ctx, db.Values{
+		"title":        "Unpublished",
+		"body":         "Body",
+		"published_at": nil,
+		"created_at":   time.Now().UTC(),
+		"updated_at":   time.Now().UTC(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var articles []models.Article
+	if err := models.Published(now).OrderByDesc("published_at").GetInto(ctx, &articles); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(articles) != 2 {
+		t.Fatalf("expected 2 published articles, got %d", len(articles))
+	}
+
+	// published_at の新しい順 = now が先、過去が後
+	if articles[0].Title != "Now Article" {
+		t.Errorf("expected first article to be 'Now Article', got %s", articles[0].Title)
+	}
+	if articles[1].Title != "Past Article" {
+		t.Errorf("expected second article to be 'Past Article', got %s", articles[1].Title)
+	}
+}
+
+func TestAnArticleCanBeUpdatedWithoutPublishedAt(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+
+	originalTime := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+
+	id, err := db.Table("articles").InsertGetID(ctx, db.Values{
+		"title":        "Original",
+		"body":         "Original body",
+		"published_at": originalTime,
+		"created_at":   time.Now().UTC(),
+		"updated_at":   time.Now().UTC(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	client.From("/articles/"+strconv.FormatInt(id, 10)+"/edit").
+		Put("/articles/"+strconv.FormatInt(id, 10), url.Values{
+			"title": {"Updated Title"},
+			"body":  {"Updated body"},
+		}).
+		AssertRedirectToRoute("articles.show", "article", id)
+
+	client.AssertDatabaseHas("articles", db.Values{
+		"id":           id,
+		"title":        "Updated Title",
+		"body":         "Updated body",
+		"published_at": originalTime,
+	})
+}
+
+func TestMassAssignmentIgnoresExtraFields(t *testing.T) {
+	client := tests.New(t)
+
+	client.From("/articles/create").
+		Post("/articles", url.Values{
+			"title":       {"Test Title"},
+			"body":        {"Test Body"},
+			"extra_field": {"ignored"},
+			"id":          {"999"},
+			"created_at":  {"2020-01-01T00:00:00Z"},
+		}).
+		AssertRedirectToRoute("articles.show", "article", 1)
+
+	client.AssertDatabaseHas("articles", db.Values{
+		"title": "Test Title",
+		"body":  "Test Body",
+	})
+
+	// id=999 は無視され、auto-increment の 1 になるはず
+	client.AssertDatabaseMissing("articles", db.Values{"id": 999})
+
+	// created_at に混入した値も保存されていないはず
+	client.AssertDatabaseMissing("articles", db.Values{"created_at": time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)})
+}
+```
+
+`tests/feature/articles_timestamps_test.go`（画面経由の作成・表示）
+
+```go
+package feature_test
+
+import (
+	"net/url"
+	"testing"
+
+	"go.laravel.com/db"
+
+	"app/tests"
+)
+
+// 画面（フォーム）から作った記事に created_at / updated_at が入り、
+// 一覧・全件・詳細の各画面が表示できることを確認する。
+func TestAnArticleCreatedFromTheFormCanBeShown(t *testing.T) {
+	client := tests.New(t)
+
+	client.From("/articles/create").
+		Post("/articles", url.Values{
+			"title":        {"Form Article"},
+			"body":         {"Created from the form."},
+			"published_at": {"2026-12-06T12:00:00Z"},
+		}).
+		AssertRedirectToRoute("articles.show", "article", 1)
+
+	client.AssertDatabaseMissing("articles", db.Values{"id": 1, "created_at": nil})
+	client.AssertDatabaseMissing("articles", db.Values{"id": 1, "updated_at": nil})
+
+	client.Get("/articles/1").AssertOK()
+	client.Get("/articles").AssertOK()
+	client.Get("/articles/all").AssertOK()
+
+	client.From("/articles/1/edit").
+		Put("/articles/1", url.Values{
+			"title": {"Form Article Updated"},
+			"body":  {"Updated from the form."},
+		}).
+		AssertRedirectToRoute("articles.show", "article", 1)
+
+	client.AssertDatabaseMissing("articles", db.Values{"id": 1, "updated_at": nil})
+	client.Get("/articles/1").AssertOK()
+}
+```
+
+```bash
+go test ./... -v
 ```
 
 ---
