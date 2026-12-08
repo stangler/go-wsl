@@ -9,6 +9,72 @@ Laravel Go（ベータ版）を WSL 上で動かして学ぶためのリポジ�
 
 ---
 
+## セットアップ手順（モジュール1の詳細記録）
+
+### 1. 前提
+
+- WSL2 と Ubuntu がセットアップ済みであること
+- mise がインストール済みであること
+- Laravel CLI と Node.js が導入済みであること（手順は [rust-wsl](https://github.com/stangler/rust-wsl) を参照）
+- 必要なバージョン：Go 1.27 以上、Node.js、Git
+
+### 2. Go（mise 経由）
+
+```bash
+mise use -g go@latest && go version
+```
+
+動作確認時のバージョン：go 1.27.4
+
+### 3. プロジェクト作成
+
+```bash
+laravel new go-wsl --go
+cd go-wsl
+```
+
+### 4. DB を SQLite に切り替える
+
+既定は PostgreSQL。ローカルに DB サーバーを立てない場合は SQLite に切り替える。
+
+`bootstrap/app.go` に SQLite ドライバを追加する。変更点は 2 か所。
+
+import に追加：
+
+```go
+"go.laravel.com/db/sqlite"
+```
+
+`Drivers` に追加：
+
+```go
+Drivers:    []db.Driver{postgres.Driver, sqlite.Driver},
+```
+
+依存を取り込んでビルドを確認する。
+
+```bash
+gofmt -w bootstrap/app.go && go mod tidy && go build ./...
+```
+
+`.env` の接続先を変更し、`database` ディレクトリを用意する（SQLite はファイルを作るがディレクトリは作らない）。
+
+```bash
+mkdir -p database
+sed -i 's|^DATABASE_URL=.*|DATABASE_URL=sqlite://database/database.sqlite|' .env
+```
+
+### 5. マイグレーションと起動
+
+```bash
+laravel migrate
+laravel dev
+```
+
+ブラウザで http://localhost:8000 を開き、ウェルカムページが表示されれば完了。
+
+---
+
 ## 学習メモ
 
 セクションごとに「やったこと」「Laravel PHP / Rust 版との違い」「つまずいた点」を残します。新しいセクションが終わるたびに、下に追記していきます。
@@ -1469,69 +1535,3 @@ func TestAnArticleCreatedFromTheFormCanBeShown(t *testing.T) {
 ```bash
 go test ./... -v
 ```
-
----
-
-## セットアップ手順
-
-### 1. 前提
-
-- WSL2 と Ubuntu がセットアップ済みであること
-- mise がインストール済みであること
-- Laravel CLI と Node.js が導入済みであること（手順は [rust-wsl](https://github.com/stangler/rust-wsl) を参照）
-- 必要なバージョン：Go 1.27 以上、Node.js、Git
-
-### 2. Go（mise 経由）
-
-```bash
-mise use -g go@latest && go version
-```
-
-動作確認時のバージョン：go 1.27.4
-
-### 3. プロジェクト作成
-
-```bash
-laravel new go-wsl --go
-cd go-wsl
-```
-
-### 4. DB を SQLite に切り替える
-
-既定は PostgreSQL。ローカルに DB サーバーを立てない場合は SQLite に切り替える。
-
-`bootstrap/app.go` に SQLite ドライバを追加する。変更点は 2 か所。
-
-import に追加：
-
-```go
-"go.laravel.com/db/sqlite"
-```
-
-`Drivers` に追加：
-
-```go
-Drivers:    []db.Driver{postgres.Driver, sqlite.Driver},
-```
-
-依存を取り込んでビルドを確認する。
-
-```bash
-gofmt -w bootstrap/app.go && go mod tidy && go build ./...
-```
-
-`.env` の接続先を変更し、`database` ディレクトリを用意する（SQLite はファイルを作るがディレクトリは作らない）。
-
-```bash
-mkdir -p database
-sed -i 's|^DATABASE_URL=.*|DATABASE_URL=sqlite://database/database.sqlite|' .env
-```
-
-### 5. マイグレーションと起動
-
-```bash
-laravel migrate
-laravel dev
-```
-
-ブラウザで http://localhost:8000 を開き、ウェルカムページが表示されれば完了。
